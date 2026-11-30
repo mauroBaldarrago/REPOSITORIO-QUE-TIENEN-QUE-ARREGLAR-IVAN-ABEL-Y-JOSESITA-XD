@@ -93,3 +93,17 @@ fun urlFoto(referencia: String): String =
         BuildConfig.SUPABASE_URL.trimEnd('/') +
             "/storage/v1/object/public/fotos-objetos/" + referencia.trimStart('/')
     }
+
+/** "Válido hasta 02/12 14:30 (faltan 71 h 12 min)" en hora de Lima. */
+fun textoVencimiento(iso: String?, ahora: Long = System.currentTimeMillis()): String? {
+    val ms = iso?.let { parsearFecha(it) } ?: return null
+    val formato = SimpleDateFormat("dd/MM HH:mm", LOCALE_PE).apply {
+        timeZone = TimeZone.getTimeZone("America/Lima")
+    }
+    val hora = formato.format(java.util.Date(ms))
+    val restante = ms - ahora
+    if (restante <= 0) return "Venció el $hora"
+    val horas = restante / (60 * MINUTO_MS)
+    val minutos = (restante % (60 * MINUTO_MS)) / MINUTO_MS
+    return "Válido hasta $hora (faltan $horas h $minutos min)"
+}

@@ -196,6 +196,9 @@ fun NavegacionPorRol(perfil: PerfilModel) {
                 onVolver = { navController.popBackStack() }
             )
         }
+        composable("mis_reportes") {
+            MisReportesScreen(onVolver = { navController.popBackStack() })
+        }
         composable("vigilante") {
             if (rol.esStaff) {
                 VigilanciaScreen(
@@ -276,7 +279,6 @@ suspend fun iniciarSesionConGoogle(context: Context): ResultadoLogin {
         val (nonceCrudo, nonceHash) = generarNonce()
 
         val opcionGoogle = GetSignInWithGoogleOption.Builder(WEB_CLIENT_ID)
-            .setHostedDomainFilter(DOMINIO.removePrefix("@"))
             .setNonce(nonceHash)
             .build()
 
@@ -288,9 +290,9 @@ suspend fun iniciarSesionConGoogle(context: Context): ResultadoLogin {
         val credencial = GoogleIdTokenCredential.createFrom(resultado.credential.data)
         val correo = credencial.id
 
-        if (!correo.endsWith(DOMINIO, ignoreCase = true)) {
-            return ResultadoLogin.DominioInvalido
-        }
+        // Ya no se filtra el dominio aquí: los vigilantes pueden entrar con un correo personal
+        // que el admin autorizó. Quien decide es el servidor (trigger manejar_nuevo_usuario):
+        // acepta @unsa.edu.pe o un correo pre-asignado en roles_preasignados.
 
         SupabaseClient.client.auth.signInWith(IDToken) {
             idToken = credencial.idToken
@@ -416,7 +418,7 @@ fun LoginScreen() {
                         when (iniciarSesionConGoogle(context)) {
                             is ResultadoLogin.Exitoso -> Unit
                             ResultadoLogin.DominioInvalido -> {
-                                mensajeError = "Acceso restringido: usa tu correo institucional $DOMINIO"
+                                mensajeError = "Acceso restringido: usa tu correo institucional $DOMINIO o una cuenta autorizada por la universidad."
                             }
                             ResultadoLogin.ErrorConfiguracionGoogle -> {
                                 mensajeError = "Error con tu cuenta de Google en este dispositivo. Verifica tu sesión o PIN de bloqueo."
@@ -483,7 +485,7 @@ fun LoginScreen() {
             Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = "Exclusivo para correos institucionales $DOMINIO",
+                text = "Correos institucionales $DOMINIO y cuentas autorizadas",
                 style = MaterialTheme.typography.labelMedium,
                 color = Neutro,
                 textAlign = TextAlign.Center

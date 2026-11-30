@@ -436,7 +436,8 @@ fun ReportarScreen(
                 Text("Pregunta de verificación", fontWeight = FontWeight.SemiBold, color = Color(0xFF1F1A1B))
                 Text(
                     "Quien reclame este objeto tendrá que responderla. Elige un detalle que NO se vea en la foto, " +
-                        "por ejemplo un sticker en la parte trasera o lo que hay dentro de un bolsillo.",
+                        "por ejemplo un sticker en la parte trasera o lo que hay dentro de un bolsillo. " +
+                        "Evita preguntas de sí/no o con pocas opciones (como solo el color): se pueden adivinar.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Neutro
                 )

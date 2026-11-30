@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Place
@@ -71,6 +72,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -111,6 +113,7 @@ import coil.compose.SubcomposeAsyncImage
 import com.example.ihc_proyecto1theme.model.ObjetoModel
 import com.example.ihc_proyecto1theme.model.PerfilModel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 private val TextoPrincipal = Color(0xFF1F2937)
 
@@ -305,6 +308,15 @@ private fun textoLugar(objeto: ObjetoModel, catalogos: Catalogos): String {
     return catalogos.sedes.firstOrNull { it.id == objeto.sedeId }?.nombre ?: "Ubicación no indicada"
 }
 
+/** Etapas del reclamo dentro de la hoja de detalle. */
+private sealed interface FaseReclamo {
+    object Inicio : FaseReclamo
+    class Preguntando(val solicitudId: String, val pregunta: String, val restantes: Int) : FaseReclamo
+    class Aprobado(val codigo: String, val lugar: String?, val expiraEn: String?) : FaseReclamo
+    class Bloqueado(val global: Boolean) : FaseReclamo
+    object NoDisponible : FaseReclamo
+}
+
 // =====================================================================
 //  HOJA DE DETALLE Y RECLAMO DEL OBJETO
 // =====================================================================
@@ -322,7 +334,9 @@ private fun HojaDetalleObjeto(
 
     var enviando by remember { mutableStateOf(false) }
     var errorMensaje by remember { mutableStateOf("") }
-    var solicitudEnviada by remember { mutableStateOf(false) }
+    var fase by remember { mutableStateOf<FaseReclamo>(FaseReclamo.Inicio) }
+    var respuesta by remember { mutableStateOf("") }
+    var avisoIntento by remember { mutableStateOf("") }
 
     val categoria = CategoriaObjeto.desde(objeto.categoria)
     val estado = EstadoObjeto.desde(objeto.estado)
@@ -479,83 +493,207 @@ private fun HojaDetalleObjeto(
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            if (solicitudEnviada) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Exito.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
-                        .padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Exito)
-                        Text(
-                            text = "¡Solicitud enviada!",
-                            color = Exito,
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    }
-                    Text(
-                        text = "Tu reclamo entró en verificación. Podrás ver tu código y punto de recojo en la pestaña Solicitudes.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextoPrincipal,
-                        textAlign = TextAlign.Center
-                    )
-                    Button(
-                        onClick = onIrASolicitudes,
-                        colors = ButtonDefaults.buttonColors(containerColor = Primario),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            when (val f = fase) {
+                is FaseReclamo.Aprobado -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Exito.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+                            .padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Ir a mis solicitudes", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Exito)
+                            Text(
+                                text = "¡Verificado! Es tuyo",
+                                color = Exito,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                        Text("Tu código de recojo", color = Neutro, style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            text = f.codigo,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Primario
+                        )
+                        if (f.codigo.isNotBlank()) ImagenQr(f.codigo)
+                        f.lugar?.takeIf { it.isNotBlank() }?.let {
+                            Text("Recógelo en: $it", color = TextoPrincipal, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+                        }
+                        textoVencimiento(f.expiraEn)?.let {
+                            Text(it, color = Alerta, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+                        }
+                        Text(
+                            text = "Muestra este código o el QR en vigilancia junto con tu carné o DNI. " +
+                                "Si no lo recoges a tiempo, el objeto vuelve a estar disponible. " +
+                                "También lo verás en Mis solicitudes.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextoPrincipal,
+                            textAlign = TextAlign.Center
+                        )
+                        Button(
+                            onClick = onIrASolicitudes,
+                            colors = ButtonDefaults.buttonColors(containerColor = Primario),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) {
+                            Text("Ir a mis solicitudes", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
-            } else {
-                Button(
-                    onClick = {
-                        errorMensaje = ""
-                        enviando = true
-                        scope.launch {
-                            try {
-                                repo.solicitarObjeto(objeto.id)
-                                solicitudEnviada = true
-                            } catch (e: IllegalStateException) {
-                                errorMensaje = e.message ?: "No se pudo procesar la solicitud."
-                            } catch (e: Exception) {
-                                Log.e("Tablon", "Error al crear solicitud", e)
-                                val msg = e.message.orEmpty()
-                                errorMensaje = if (msg.contains("row-level security", ignoreCase = true)) {
-                                    "No tienes permisos en la base de datos para crear solicitudes."
-                                } else {
-                                    "Error al enviar la solicitud. Intenta de nuevo."
+
+                is FaseReclamo.Bloqueado -> {
+                    Banner(
+                        texto = if (f.global) {
+                            "Fallaste demasiadas veces en pocos días. No podrás reclamar objetos por 7 días."
+                        } else {
+                            "Agotaste tus 3 intentos para este objeto. Podrás intentarlo de nuevo en 24 horas."
+                        },
+                        color = ErrorRojo,
+                        icono = "⚠"
+                    )
+                }
+
+                is FaseReclamo.NoDisponible -> {
+                    Banner(
+                        texto = "Alguien reclamó este objeto antes que tú o ya no está disponible.",
+                        color = Alerta,
+                        icono = "⚠"
+                    )
+                }
+
+                is FaseReclamo.Preguntando -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Primario.copy(alpha = 0.06f), RoundedCornerShape(14.dp))
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            "Demuestra que es tuyo",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "Responde la pregunta que dejó quien encontró el objeto.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Neutro
+                        )
+                        Text(f.pregunta, fontWeight = FontWeight.SemiBold, color = TextoPrincipal)
+                        OutlinedTextField(
+                            value = respuesta,
+                            onValueChange = { respuesta = it.take(200) },
+                            label = { Text("Tu respuesta") },
+                            singleLine = true,
+                            enabled = !enviando,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (avisoIntento.isNotEmpty()) {
+                            Banner(texto = avisoIntento, color = Alerta, icono = "⚠")
+                        }
+                        Text(
+                            "Intentos restantes: ${f.restantes}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Neutro
+                        )
+                        Button(
+                            onClick = {
+                                errorMensaje = ""
+                                enviando = true
+                                scope.launch {
+                                    try {
+                                        val r = repo.responderVerificacion(f.solicitudId, respuesta)
+                                        when (r.resultado) {
+                                            "correcto" -> {
+                                                avisoIntento = ""
+                                                fase = FaseReclamo.Aprobado(
+                                                    r.codigoRecojo.orEmpty(), r.lugarRecojo, r.expiraEn
+                                                )
+                                            }
+                                            "incorrecto" -> {
+                                                val quedan = r.intentosRestantes ?: 0
+                                                respuesta = ""
+                                                avisoIntento = "Respuesta incorrecta. Te " +
+                                                    (if (quedan == 1) "queda 1 intento." else "quedan $quedan intentos.")
+                                                fase = FaseReclamo.Preguntando(f.solicitudId, f.pregunta, quedan)
+                                            }
+                                            "bloqueado" -> fase = FaseReclamo.Bloqueado(r.global == true)
+                                            else -> fase = FaseReclamo.NoDisponible
+                                        }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        Log.e("Tablon", "Error al verificar respuesta", e)
+                                        errorMensaje = mensajeDeError(e)
+                                    } finally {
+                                        enviando = false
+                                    }
                                 }
-                            } finally {
-                                enviando = false
+                            },
+                            enabled = !enviando && respuesta.isNotBlank(),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Primario),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                        ) {
+                            if (enviando) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text("Verificando...", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            } else {
+                                Text("Verificar respuesta", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
-                    },
-                    enabled = !enviando && estado != EstadoObjeto.RECLAMADO && estado != EstadoObjeto.ENTREGADO,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Primario),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                ) {
-                    if (enviando) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text("Enviando solicitud...", color = Color.White, fontWeight = FontWeight.SemiBold)
-                    } else {
-                        Text(
-                            text = when (estado) {
-                                EstadoObjeto.RECLAMADO -> "Objeto ya reclamado"
-                                EstadoObjeto.ENTREGADO -> "Objeto ya entregado"
-                                else -> "¡Es mío! Solicitar devolución"
-                            },
-                            color = Color.White,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                    }
+                }
+
+                is FaseReclamo.Inicio -> {
+                    Button(
+                        onClick = {
+                            errorMensaje = ""
+                            enviando = true
+                            scope.launch {
+                                try {
+                                    val r = repo.iniciarReclamo(objeto.id)
+                                    respuesta = ""
+                                    avisoIntento = ""
+                                    fase = FaseReclamo.Preguntando(r.solicitudId, r.pregunta, r.intentosRestantes)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Log.e("Tablon", "Error al iniciar reclamo", e)
+                                    errorMensaje = mensajeDeError(e)
+                                } finally {
+                                    enviando = false
+                                }
+                            }
+                        },
+                        enabled = !enviando && estado == EstadoObjeto.SIN_RECLAMAR,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Primario),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                    ) {
+                        if (enviando) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text("Un momento...", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        } else {
+                            Text(
+                                text = when (estado) {
+                                    EstadoObjeto.RECLAMADO -> "Objeto ya reclamado"
+                                    EstadoObjeto.ENTREGADO -> "Objeto ya entregado"
+                                    else -> "¡Es mío! Verificar que es mío"
+                                },
+                                color = Color.White,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }
@@ -622,6 +760,14 @@ private fun PanelLateral(
             )
         }
         HorizontalDivider()
+
+        NavigationDrawerItem(
+            label = { Text("Mis reportes") },
+            selected = false,
+            onClick = { onIrA("mis_reportes") },
+            icon = { Icon(Icons.Default.Inventory2, contentDescription = null) },
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+        )
 
         if (rol == Rol.VIGILANTE) {
             NavigationDrawerItem(

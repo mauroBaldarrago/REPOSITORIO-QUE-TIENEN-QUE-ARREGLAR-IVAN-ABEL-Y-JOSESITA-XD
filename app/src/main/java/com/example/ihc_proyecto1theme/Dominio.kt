@@ -47,12 +47,19 @@ enum class EstadoObjeto(val codigo: String, val texto: String, val color: Color,
     PENDIENTE_ENTREGA("pendiente_entrega", "Pendiente de entrega", Alerta, Icons.Default.Schedule),
     SIN_RECLAMAR("sin_reclamar", "Sin reclamar", Exito, Icons.Default.CheckCircle),
     RECLAMADO("reclamado", "Reclamado", Alerta, Icons.Default.Schedule),
-    ENTREGADO("entregado", "Entregado", Neutro, Icons.Default.Inventory2);
+    ENTREGADO("entregado", "Entregado", Neutro, Icons.Default.Inventory2),
+    RECHAZADO("rechazado", "Rechazado", ErrorRojo, Icons.Default.Inventory2);
 
     companion object {
         fun desde(codigo: String?): EstadoObjeto =
             entries.firstOrNull { it.codigo == codigo } ?: SIN_RECLAMAR
     }
+}
+
+/** Motivos con que vigilancia puede rechazar un reporte (coinciden con rechazar_objeto en SQL). */
+enum class MotivoRechazo(val codigo: String, val texto: String, val ayuda: String) {
+    FOTO_INADECUADA("foto_inadecuada", "Foto inadecuada", "La foto es ofensiva, borrosa o no sirve para identificar el objeto."),
+    NO_CORRESPONDE("no_corresponde", "No corresponde al objeto", "El objeto que trajeron no es el que aparece en la foto.")
 }
 
 enum class FiltroFecha { TODAS, HOY, SIETE_DIAS, TREINTA_DIAS, RANGO }

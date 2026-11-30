@@ -165,10 +165,14 @@ private fun TarjetaSolicitud(item: SolicitudConObjeto) {
     val obj = item.objeto
     val categoria = CategoriaObjeto.desde(obj?.categoria)
 
+    // Estados reales de la base de datos (enum estado_solicitud)
     val (textoEstado, colorEstado, iconoEstado) = when (sol.estado) {
-        "aprobada", "lista_recojo" -> Triple("Aprobada para recojo", Exito, Icons.Default.CheckCircle)
-        "rechazada" -> Triple("Rechazada", ErrorRojo, Icons.Default.ErrorOutline)
-        "entregada" -> Triple("Entregada", Neutro, Icons.Default.Inventory2)
+        "listo_para_recoger" -> Triple("Listo para recoger", Exito, Icons.Default.CheckCircle)
+        "entregado" -> Triple("Entregado", Neutro, Icons.Default.Inventory2)
+        "expirado" -> Triple("Expirada", Neutro, Icons.Default.HourglassTop)
+        "cancelado" ->
+            if (sol.intentos >= 3) Triple("Bloqueada por intentos", ErrorRojo, Icons.Default.ErrorOutline)
+            else Triple("Cancelada", Neutro, Icons.Default.ErrorOutline)
         else -> Triple("En verificación", Alerta, Icons.Default.HourglassTop)
     }
 
@@ -228,17 +232,32 @@ private fun TarjetaSolicitud(item: SolicitudConObjeto) {
                 color = Color(0xFF1F2937)
             )
 
-            if (sol.intentos > 0) {
+            if (sol.estado == "en_verificacion") {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Intentos de validación usados: ${sol.intentos}",
+                    text = "Te quedan ${(3 - sol.intentos).coerceAtLeast(0)} intentos. " +
+                        "Para continuar, vuelve a tocar «¡Es mío!» en el tablón.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Neutro
+                )
+            } else if (sol.estado == "expirado") {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Pasaron 72 horas sin recogerlo. Si sigue en el tablón, puedes reclamarlo de nuevo.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Neutro
+                )
+            } else if (sol.estado == "cancelado" && sol.intentos >= 3) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Agotaste los 3 intentos. Podrás intentarlo de nuevo pasadas 24 horas.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Neutro
                 )
             }
 
             // Bloque destacado con el código y punto de recojo si ya fue aprobada
-            if (!sol.codigoRecojo.isNullOrBlank()) {
+            if (sol.estado == "listo_para_recoger" && !sol.codigoRecojo.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Column(
                     modifier = Modifier
@@ -260,6 +279,13 @@ private fun TarjetaSolicitud(item: SolicitudConObjeto) {
                         }
                     }
 
+                    Spacer(modifier = Modifier.height(10.dp))
+                    ImagenQr(
+                        codigo = sol.codigoRecojo,
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                        tamano = 180.dp
+                    )
+
                     if (!sol.lugarRecojo.isNullOrBlank()) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -274,10 +300,10 @@ private fun TarjetaSolicitud(item: SolicitudConObjeto) {
                         }
                     }
 
-                    if (!sol.expiraEn.isNullOrBlank()) {
+                    textoVencimiento(sol.expiraEn)?.let { vence ->
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Válido hasta: ${sol.expiraEn.take(10)}",
+                            text = vence,
                             style = MaterialTheme.typography.labelSmall,
                             color = Alerta
                         )

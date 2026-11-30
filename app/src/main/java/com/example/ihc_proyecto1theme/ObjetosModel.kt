@@ -18,7 +18,8 @@ data class ObjetoModel(
     @SerialName("fecha_hallazgo") val fechaHallazgo: String = "",
     @SerialName("fecha_registro") val fechaRegistro: String = "",
     val estado: String = "pendiente_entrega",
-    val fotos: List<String> = emptyList()
+    val fotos: List<String> = emptyList(),
+    @SerialName("motivo_rechazo") val motivoRechazo: String? = null
 )
 
 @Serializable
@@ -39,7 +40,8 @@ data class SolicitudModel(
     val intentos: Int = 0,
     @SerialName("codigo_recojo") val codigoRecojo: String? = null,
     @SerialName("lugar_recojo") val lugarRecojo: String? = null,
-    @SerialName("expira_en") val expiraEn: String? = null
+    @SerialName("expira_en") val expiraEn: String? = null,
+    val creado: String? = null
 )
 
 @Serializable

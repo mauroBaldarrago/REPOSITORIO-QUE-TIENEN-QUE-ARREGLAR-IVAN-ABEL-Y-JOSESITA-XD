@@ -15,6 +15,7 @@ import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.postgrest.query.filter.PostgrestFilterBuilder
 import io.github.jan.supabase.storage.storage
 import io.ktor.http.ContentType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -33,6 +34,7 @@ class ObjetosRepository {
 
     companion object {
         private const val BUCKET_FOTOS = "fotos-objetos"
+        @Volatile private var ultimaExpiracion = 0L
     }
 
     private fun PostgrestFilterBuilder.aplicar(f: FiltrosTablon, ahora: Long) {
@@ -48,6 +50,7 @@ class ObjetosRepository {
     }
 
     suspend fun listarTablon(f: FiltrosTablon): List<ObjetoModel> = withContext(Dispatchers.IO) {
+        expirarSolicitudes()
         val ahora = System.currentTimeMillis()
         db.from("objetos").select {
             filter { aplicar(f, ahora) }
@@ -143,6 +146,57 @@ class ObjetosRepository {
         json.decodeFromString<ObjetoRecibido>(resultado.data)
     }
 
+    /** Vigilancia rechaza el reporte (foto inadecuada o no corresponde al objeto). */
+    suspend fun rechazarObjeto(codigo: String, motivo: MotivoRechazo): ObjetoRechazado =
+        withContext(Dispatchers.IO) {
+            val parametros = buildJsonObject {
+                put("p_codigo", codigo.trim().uppercase())
+                put("p_motivo", motivo.codigo)
+            }
+            val resultado = db.postgrest.rpc("rechazar_objeto", parametros)
+            json.decodeFromString<ObjetoRechazado>(resultado.data)
+        }
+
+    /** Entregas con código de recojo vigente (solo personal; un vigilante ve su sede). */
+    suspend fun porEntregar(): List<EntregaPendiente> = withContext(Dispatchers.IO) {
+        val resultado = db.postgrest.rpc("por_entregar")
+        json.decodeFromString<List<EntregaPendiente>>(resultado.data)
+    }
+
+    /** Datos de una entrega a partir del código UNSA-xxxx (o del QR del estudiante). */
+    suspend fun buscarEntrega(codigo: String): EntregaPendiente = withContext(Dispatchers.IO) {
+        val parametros = buildJsonObject { put("p_codigo", codigo.trim().uppercase()) }
+        val resultado = db.postgrest.rpc("buscar_entrega", parametros)
+        json.decodeFromString<EntregaPendiente>(resultado.data)
+    }
+
+    /** Confirma la entrega (el vigilante ya revisó carné o DNI). Libera el casillero. */
+    suspend fun confirmarEntrega(codigo: String): EntregaConfirmada = withContext(Dispatchers.IO) {
+        val parametros = buildJsonObject {
+            put("p_codigo", codigo.trim().uppercase())
+            put("p_documento_verificado", true)
+        }
+        val resultado = db.postgrest.rpc("confirmar_entrega", parametros)
+        json.decodeFromString<EntregaConfirmada>(resultado.data)
+    }
+
+    /** Reportes que hice yo (con su estado: pendiente, publicado, reclamado, entregado o rechazado). */
+    suspend fun misReportes(): List<ReporteMio> = withContext(Dispatchers.IO) {
+        val userId = db.auth.currentUserOrNull()?.id ?: return@withContext emptyList()
+        val tickets = db.from("objetos_privados")
+            .select(Columns.list("objeto_id", "codigo_ticket")) {
+                filter { eq("reportado_por", userId) }
+                order("creado", Order.DESCENDING)
+            }.decodeList<TicketModel>()
+        if (tickets.isEmpty()) return@withContext emptyList()
+
+        val objetos = db.from("objetos").select {
+            filter { isIn("id", tickets.map { it.objetoId }) }
+        }.decodeList<ObjetoModel>().associateBy { it.id }
+
+        tickets.mapNotNull { t -> objetos[t.objetoId]?.let { ReporteMio(it, t.codigoTicket) } }
+    }
+
     /** Objetos reportados que aún no se entregaron en vigilancia (solo staff). */
     suspend fun pendientesDeRecibir(): List<PendienteRecibir> = withContext(Dispatchers.IO) {
         val objetos = db.from("objetos").select {
@@ -161,45 +215,49 @@ class ObjetosRepository {
         }
     }
 
-    suspend fun registrarObjeto(objeto: ObjetoModel): Unit = withContext(Dispatchers.IO) {
-        val payload = if (objeto.id.isBlank()) {
-            objeto.copy(id = UUID.randomUUID().toString())
-        } else {
-            objeto
-        }
-        db.from("objetos").insert(payload)
+    /**
+     * Paso 1 del reclamo: el servidor valida (objeto disponible, no es tu reporte, sin bloqueos)
+     * y devuelve la pregunta de verificación. La respuesta nunca sale del servidor.
+     */
+    suspend fun iniciarReclamo(objetoId: String): ReclamoIniciado = withContext(Dispatchers.IO) {
+        val parametros = buildJsonObject { put("p_objeto_id", objetoId) }
+        val resultado = db.postgrest.rpc("iniciar_reclamo", parametros)
+        json.decodeFromString<ReclamoIniciado>(resultado.data)
     }
 
-    suspend fun solicitarObjeto(objetoId: String): Unit = withContext(Dispatchers.IO) {
-        val userId = db.auth.currentUserOrNull()?.id
-            ?: throw IllegalStateException("Debes iniciar sesión para reclamar un objeto.")
-
-        // Evita que el mismo estudiante envíe solicitudes duplicadas por el mismo objeto
-        val previas = db.from("solicitudes").select {
-            filter {
-                eq("objeto_id", objetoId)
-                eq("usuario_id", userId)
+    /**
+     * Paso 2: el servidor compara la respuesta. Una respuesta incorrecta NO es un error:
+     * vuelve como resultado "incorrecto" o "bloqueado" (así el intento queda contado).
+     */
+    suspend fun responderVerificacion(solicitudId: String, respuesta: String): ResultadoVerificacion =
+        withContext(Dispatchers.IO) {
+            val parametros = buildJsonObject {
+                put("p_solicitud_id", solicitudId)
+                put("p_respuesta", respuesta.trim())
             }
-        }.decodeList<SolicitudModel>()
-
-        if (previas.isNotEmpty()) {
-            throw IllegalStateException("Ya enviaste una solicitud para este objeto. Revisa la pestaña Solicitudes.")
+            val resultado = db.postgrest.rpc("responder_verificacion", parametros)
+            json.decodeFromString<ResultadoVerificacion>(resultado.data)
         }
 
-        val nuevaSolicitud = SolicitudModel(
-            id = UUID.randomUUID().toString(),
-            objetoId = objetoId,
-            usuarioId = userId,
-            estado = "en_verificacion",
-            intentos = 0
-        )
-        db.from("solicitudes").insert(nuevaSolicitud)
+    /** Vence las solicitudes de más de 72 h y libera el objeto. Si falla, no molesta a la pantalla. */
+    suspend fun expirarSolicitudes(forzar: Boolean = false): Unit = withContext(Dispatchers.IO) {
+        val ahora = System.currentTimeMillis()
+        if (!forzar && ahora - ultimaExpiracion < 60_000L) return@withContext
+        ultimaExpiracion = ahora
+        try {
+            db.postgrest.rpc("expirar_solicitudes")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
     }
 
     suspend fun misSolicitudes(): List<SolicitudConObjeto> = withContext(Dispatchers.IO) {
         val userId = db.auth.currentUserOrNull()?.id ?: return@withContext emptyList()
+        expirarSolicitudes(forzar = true)
         val solicitudes = db.from("solicitudes").select {
             filter { eq("usuario_id", userId) }
+            order("creado", Order.DESCENDING)
         }.decodeList<SolicitudModel>()
 
         if (solicitudes.isEmpty()) return@withContext emptyList()
@@ -243,6 +301,57 @@ data class ReporteCreado(
 data class ObjetoRecibido(
     val titulo: String,
     val casillero: String
+)
+
+@Serializable
+data class ReclamoIniciado(
+    @SerialName("solicitud_id") val solicitudId: String,
+    val pregunta: String,
+    @SerialName("intentos_restantes") val intentosRestantes: Int
+)
+
+/** resultado: "correcto" | "incorrecto" | "bloqueado" | "no_disponible" */
+@Serializable
+data class ResultadoVerificacion(
+    val resultado: String,
+    @SerialName("intentos_restantes") val intentosRestantes: Int? = null,
+    val titulo: String? = null,
+    @SerialName("codigo_recojo") val codigoRecojo: String? = null,
+    @SerialName("lugar_recojo") val lugarRecojo: String? = null,
+    @SerialName("expira_en") val expiraEn: String? = null,
+    val hasta: String? = null,
+    val global: Boolean? = null
+)
+
+@Serializable
+data class EntregaPendiente(
+    @SerialName("solicitud_id") val solicitudId: String,
+    @SerialName("codigo_recojo") val codigoRecojo: String,
+    val titulo: String,
+    val descripcion: String? = null,
+    val categoria: String? = null,
+    val fotos: List<String> = emptyList(),
+    val casillero: String? = null,
+    @SerialName("estudiante_email") val estudianteEmail: String? = null,
+    @SerialName("expira_en") val expiraEn: String? = null
+)
+
+@Serializable
+data class EntregaConfirmada(
+    val titulo: String,
+    val casillero: String? = null,
+    @SerialName("estudiante_email") val estudianteEmail: String? = null
+)
+
+data class ReporteMio(
+    val objeto: ObjetoModel,
+    val codigoTicket: String
+)
+
+@Serializable
+data class ObjetoRechazado(
+    val titulo: String,
+    val motivo: String
 )
 
 @Serializable

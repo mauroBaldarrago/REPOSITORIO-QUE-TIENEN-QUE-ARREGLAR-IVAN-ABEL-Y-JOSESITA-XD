@@ -87,6 +87,9 @@ dependencies {
     // Generación de códigos QR (tickets de reporte y de recojo)
     implementation("com.google.zxing:core:3.5.3")
 
+    // Escáner de QR para el panel del vigilante (usa zxing core + cámara)
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+
     // Pruebas
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))

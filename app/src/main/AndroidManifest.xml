@@ -23,6 +23,12 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- Pantalla del escáner de QR (librería). Por defecto es solo horizontal. -->
+        <activity
+            android:name="com.journeyapps.barcodescanner.CaptureActivity"
+            android:screenOrientation="fullSensor"
+            tools:replace="android:screenOrientation" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
