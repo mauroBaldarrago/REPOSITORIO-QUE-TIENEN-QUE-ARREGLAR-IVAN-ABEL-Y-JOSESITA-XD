@@ -198,9 +198,8 @@ fun NavegacionPorRol(perfil: PerfilModel) {
         }
         composable("vigilante") {
             if (rol.esStaff) {
-                PantallaRol(
+                VigilanciaScreen(
                     titulo = "Panel de vigilancia",
-                    detalle = "Gestión de objetos por recibir, entregas, escáner QR y mapa de casilleros.",
                     perfil = perfil,
                     onVerTablon = { navController.navigate("tablon") },
                     onSalir = salir
@@ -215,9 +214,8 @@ fun NavegacionPorRol(perfil: PerfilModel) {
         }
         composable("admin") {
             if (rol == Rol.ADMIN) {
-                PantallaRol(
+                VigilanciaScreen(
                     titulo = "Panel de administración",
-                    detalle = "Gestión de roles institucionales, denuncias y catálogos de sedes.",
                     perfil = perfil,
                     onVerTablon = { navController.navigate("tablon") },
                     onSalir = salir

@@ -8,6 +8,8 @@ import com.example.ihc_proyecto1theme.model.SedeModel
 import com.example.ihc_proyecto1theme.model.SolicitudModel
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Count
 import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.postgrest.query.filter.PostgrestFilterBuilder
@@ -15,6 +17,14 @@ import io.github.jan.supabase.storage.storage
 import io.ktor.http.ContentType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import java.util.UUID
 
 class ObjetosRepository {
@@ -87,6 +97,70 @@ class ObjetosRepository {
         bucket.publicUrl(ruta)
     }
 
+    private val json = Json { ignoreUnknownKeys = true }
+
+    /**
+     * Crea el reporte con la función SQL crear_reporte (el insert directo en "objetos"
+     * está bloqueado por seguridad). Devuelve el código del ticket (REP-xxxxxx).
+     */
+    suspend fun crearReporte(
+        titulo: String,
+        descripcion: String?,
+        categoria: String,
+        facultadId: Int?,
+        sedeId: Int?,
+        pabellonId: Int?,
+        lugarDetalle: String?,
+        lat: Double?,
+        lng: Double?,
+        fotos: List<String>,
+        pregunta: String,
+        respuesta: String
+    ): ReporteCreado = withContext(Dispatchers.IO) {
+        val parametros = buildJsonObject {
+            put("p_titulo", titulo)
+            put("p_descripcion", descripcion)
+            put("p_categoria", categoria)
+            put("p_facultad_id", facultadId)
+            put("p_sede_id", sedeId)
+            put("p_pabellon_id", pabellonId)
+            put("p_lugar_detalle", lugarDetalle)
+            put("p_lat", lat)
+            put("p_lng", lng)
+            put("p_fecha_hallazgo", JsonNull)
+            putJsonArray("p_fotos") { fotos.forEach { add(it) } }
+            put("p_pregunta", pregunta)
+            put("p_respuesta", respuesta)
+        }
+        val resultado = db.postgrest.rpc("crear_reporte", parametros)
+        json.decodeFromString<ReporteCreado>(resultado.data)
+    }
+
+    /** Vigilancia recibe el objeto: lo publica en el tablón y le asigna un casillero. */
+    suspend fun recibirObjeto(codigo: String): ObjetoRecibido = withContext(Dispatchers.IO) {
+        val parametros = buildJsonObject { put("p_codigo", codigo.trim().uppercase()) }
+        val resultado = db.postgrest.rpc("recibir_objeto", parametros)
+        json.decodeFromString<ObjetoRecibido>(resultado.data)
+    }
+
+    /** Objetos reportados que aún no se entregaron en vigilancia (solo staff). */
+    suspend fun pendientesDeRecibir(): List<PendienteRecibir> = withContext(Dispatchers.IO) {
+        val objetos = db.from("objetos").select {
+            filter { eq("estado", "pendiente_entrega") }
+            order("fecha_registro", Order.DESCENDING)
+        }.decodeList<ObjetoModel>()
+        if (objetos.isEmpty()) return@withContext emptyList()
+
+        val tickets = db.from("objetos_privados")
+            .select(Columns.list("objeto_id", "codigo_ticket")) {
+                filter { isIn("objeto_id", objetos.map { it.id }) }
+            }.decodeList<TicketModel>().associateBy { it.objetoId }
+
+        objetos.mapNotNull { objeto ->
+            tickets[objeto.id]?.let { PendienteRecibir(objeto, it.codigoTicket) }
+        }
+    }
+
     suspend fun registrarObjeto(objeto: ObjetoModel): Unit = withContext(Dispatchers.IO) {
         val payload = if (objeto.id.isBlank()) {
             objeto.copy(id = UUID.randomUUID().toString())
@@ -157,4 +231,27 @@ class PerfilRepository {
 data class SolicitudConObjeto(
     val solicitud: SolicitudModel,
     val objeto: ObjetoModel?
+)
+
+@Serializable
+data class ReporteCreado(
+    @SerialName("objeto_id") val objetoId: String,
+    @SerialName("codigo_ticket") val codigoTicket: String
+)
+
+@Serializable
+data class ObjetoRecibido(
+    val titulo: String,
+    val casillero: String
+)
+
+@Serializable
+data class TicketModel(
+    @SerialName("objeto_id") val objetoId: String,
+    @SerialName("codigo_ticket") val codigoTicket: String
+)
+
+data class PendienteRecibir(
+    val objeto: ObjetoModel,
+    val codigoTicket: String
 )

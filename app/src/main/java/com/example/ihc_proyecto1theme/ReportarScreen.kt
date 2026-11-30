@@ -13,11 +13,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
@@ -69,11 +71,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.ihc_proyecto1theme.model.FacultadModel
 import com.example.ihc_proyecto1theme.model.ObjetoModel
@@ -134,6 +139,12 @@ fun ReportarScreen(
     var errorMensaje by remember { mutableStateOf("") }
     var exito by rememberSaveable { mutableStateOf(false) }
     var pasoActual by rememberSaveable { mutableStateOf(0) }
+
+    // Verificación: la pregunta la ve quien reclama; la respuesta se guarda cifrada (hash) en el servidor.
+    var pregunta by rememberSaveable { mutableStateOf("") }
+    var respuestaSecreta by rememberSaveable { mutableStateOf("") }
+    // Código del ticket que devuelve crear_reporte (REP-xxxxxx)
+    var codigoTicket by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Galería: se copia la imagen a un archivo propio de la app para no depender
     // de un permiso temporal que puede vencer.
@@ -209,43 +220,11 @@ fun ReportarScreen(
         containerColor = Fondo
     ) { padding ->
         if (exito) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.CheckCircle,
-                    contentDescription = null,
-                    tint = Exito,
-                    modifier = Modifier.size(72.dp)
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    "¡Reporte registrado!",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    "Acércate al módulo de vigilancia de tu sede o pabellón para entregar el objeto y que sea publicado en el tablón.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Neutro,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(24.dp))
-                Button(
-                    onClick = onReporteExitoso,
-                    colors = ButtonDefaults.buttonColors(containerColor = Primario),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) {
-                    Text("Volver al tablón", color = Color.White, fontWeight = FontWeight.SemiBold)
-                }
-            }
+            PantallaTicketReporte(
+                padding = padding,
+                codigo = codigoTicket.orEmpty(),
+                onTerminar = onReporteExitoso
+            )
             return@Scaffold
         }
 
@@ -454,6 +433,36 @@ fun ReportarScreen(
             }
 
             if (pasoActual == 2) {
+                Text("Pregunta de verificación", fontWeight = FontWeight.SemiBold, color = Color(0xFF1F1A1B))
+                Text(
+                    "Quien reclame este objeto tendrá que responderla. Elige un detalle que NO se vea en la foto, " +
+                        "por ejemplo un sticker en la parte trasera o lo que hay dentro de un bolsillo.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Neutro
+                )
+                OutlinedTextField(
+                    value = pregunta,
+                    onValueChange = { pregunta = it },
+                    label = { Text("Pregunta para el dueño *") },
+                    placeholder = { Text("Ej. ¿Qué sticker tiene en la parte trasera?") },
+                    minLines = 2,
+                    maxLines = 3,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = respuestaSecreta,
+                    onValueChange = { respuestaSecreta = it },
+                    label = { Text("Respuesta correcta *") },
+                    placeholder = { Text("Escribe la respuesta") },
+                    supportingText = {
+                        Text("Ningún estudiante la ve. Se ignoran mayúsculas y espacios extra.")
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
                 Text("Revisa la información antes de registrar el hallazgo.", color = Neutro)
                 androidx.compose.material3.Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -493,6 +502,10 @@ fun ReportarScreen(
                                 errorMensaje = "Ingresa un título descriptivo (mínimo 3 caracteres)."
                                 return@Button
                             }
+                            if (fotoUri == null) {
+                                errorMensaje = "Agrega una fotografía del objeto para continuar."
+                                return@Button
+                            }
                             errorMensaje = ""
                             pasoActual = 1
                             return@Button
@@ -504,6 +517,15 @@ fun ReportarScreen(
                             }
                             errorMensaje = ""
                             pasoActual = 2
+                            return@Button
+                        }
+
+                        if (pregunta.trim().length < 5) {
+                            errorMensaje = "Escribe una pregunta de verificación (mínimo 5 caracteres)."
+                            return@Button
+                        }
+                        if (respuestaSecreta.isBlank()) {
+                            errorMensaje = "Escribe la respuesta correcta de tu pregunta."
                             return@Button
                         }
 
@@ -519,12 +541,7 @@ fun ReportarScreen(
                                     urlsFotos.add(urlPublica)
                                 }
 
-                                val formatoIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
-                                    timeZone = TimeZone.getTimeZone("UTC")
-                                }
-                                val ahoraIso = formatoIso.format(Date())
-
-                                val nuevoObjeto = ObjetoModel(
+                                val reporte = repo.crearReporte(
                                     titulo = titulo.trim(),
                                     descripcion = descripcion.trim().ifEmpty { null },
                                     categoria = categoriaSeleccionada.codigo,
@@ -534,25 +551,15 @@ fun ReportarScreen(
                                     lugarDetalle = lugarDetalle.trim().ifEmpty { null },
                                     lat = pabellonSeleccionado?.lat,
                                     lng = pabellonSeleccionado?.lng,
-                                    fechaHallazgo = ahoraIso,
-                                    fechaRegistro = ahoraIso,
-                                    estado = EstadoObjeto.PENDIENTE_ENTREGA.codigo,
-                                    fotos = urlsFotos
+                                    fotos = urlsFotos,
+                                    pregunta = pregunta.trim(),
+                                    respuesta = respuestaSecreta.trim()
                                 )
-
-                                repo.registrarObjeto(nuevoObjeto)
+                                codigoTicket = reporte.codigoTicket
                                 exito = true
                             } catch (e: Exception) {
                                 Log.e("Reportar", "Error al guardar reporte", e)
-                                val detalle = e.message.orEmpty()
-                                errorMensaje = when {
-                                    detalle.contains("row-level security", ignoreCase = true) ->
-                                        "No tienes permisos en la base de datos para registrar este objeto."
-                                    detalle.contains("Payload too large", ignoreCase = true) ->
-                                        "La imagen es demasiado pesada (máximo 5 MB)."
-                                    else ->
-                                        "No se pudo guardar el reporte. Revisa tu conexión e intenta de nuevo."
-                                }
+                                errorMensaje = mensajeDeError(e)
                             } finally {
                                 enviando = false
                             }
@@ -713,6 +720,95 @@ private fun <T> DropdownSelector(
                     }
                 )
             }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+//  Ticket del reporte (código + QR)
+// ---------------------------------------------------------------------
+@Composable
+private fun PantallaTicketReporte(
+    padding: PaddingValues,
+    codigo: String,
+    onTerminar: () -> Unit
+) {
+    val qr = remember(codigo) { if (codigo.isNotBlank()) generarQr(codigo) else null }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(padding)
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.CheckCircle,
+            contentDescription = null,
+            tint = Exito,
+            modifier = Modifier.size(64.dp)
+        )
+        Text(
+            "¡Reporte registrado!",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            "Estado: pendiente de entrega en vigilancia",
+            color = Alerta,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center
+        )
+
+        Text("Código de reporte", color = Neutro, style = MaterialTheme.typography.labelLarge)
+        Text(
+            text = codigo,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 32.sp,
+            fontWeight = FontWeight.Bold,
+            color = Primario,
+            modifier = Modifier
+                .background(Primario.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+        )
+
+        if (qr != null) {
+            Box(
+                modifier = Modifier
+                    .background(Color.White, RoundedCornerShape(16.dp))
+                    .border(1.dp, Primario.copy(alpha = 0.2f), RoundedCornerShape(16.dp))
+                    .padding(12.dp)
+            ) {
+                Image(
+                    bitmap = qr.asImageBitmap(),
+                    contentDescription = "Código QR del reporte $codigo",
+                    modifier = Modifier.size(220.dp)
+                )
+            }
+        }
+
+        Text(
+            "Entrega el objeto en vigilancia mostrando este código o el QR. " +
+                "Cuando vigilancia lo reciba, se publicará en el tablón.",
+            color = Neutro,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            "Te recomendamos tomar una captura de esta pantalla.",
+            style = MaterialTheme.typography.labelMedium,
+            color = Neutro,
+            textAlign = TextAlign.Center
+        )
+
+        Button(
+            onClick = onTerminar,
+            colors = ButtonDefaults.buttonColors(containerColor = Primario),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+        ) {
+            Text("Listo", color = Color.White, fontWeight = FontWeight.SemiBold)
         }
     }
 }

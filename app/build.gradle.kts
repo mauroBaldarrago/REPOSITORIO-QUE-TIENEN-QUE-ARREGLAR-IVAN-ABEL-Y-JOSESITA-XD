@@ -84,6 +84,9 @@ dependencies {
     // Carga de imágenes en Compose (Coil)
     implementation("io.coil-kt:coil-compose:2.7.0")
 
+    // Generación de códigos QR (tickets de reporte y de recojo)
+    implementation("com.google.zxing:core:3.5.3")
+
     // Pruebas
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
